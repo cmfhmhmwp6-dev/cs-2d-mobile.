@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#111820">
+<title>CS 2D — Mobile</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#eef3f6;font-family:Arial,sans-serif;touch-action:none}
+#screen{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+canvas{display:block;width:100vw;height:100vh;background:#26333a}
+.panel{position:absolute;inset:0;background:linear-gradient(145deg,#101820ee,#1e2b35f2);display:flex;align-items:center;justify-content:center;padding:18px;z-index:5;overflow:auto}
+.card{width:min(440px,100%);background:#1b2832;border:1px solid #53616b;border-radius:18px;padding:22px;box-shadow:0 12px 40px #0008}
+h1{margin:0 0 8px;font-size:30px;letter-spacing:1px;color:#e5b64d}h2{margin:0 0 12px}
+p{color:#c3cdd3;line-height:1.45}
+input{width:100%;padding:14px;border:1px solid #65737d;background:#0f171d;color:white;border-radius:10px;font-size:17px;margin:7px 0}
+button{border:0;border-radius:10px;padding:14px 12px;background:#d9a83d;color:#17212a;font-weight:800;font-size:16px;width:100%;margin:6px 0}
+button.alt{background:#344653;color:#fff;border:1px solid #60717c}
+button:disabled{opacity:.5}
+.small{font-size:12px;color:#9eabb3}
+.row{display:flex;gap:8px}.row button{flex:1}
+#hud{position:absolute;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;pointer-events:none;z-index:2;text-shadow:0 2px 3px #000;font-weight:bold}
+.pill{background:#101820cc;border:1px solid #ffffff30;border-radius:9px;padding:8px 10px;font-size:13px}
+#controls{position:absolute;inset:0;pointer-events:none;z-index:3}
+#stick{position:absolute;left:18px;bottom:22px;width:120px;height:120px;border-radius:50%;background:#ffffff18;border:2px solid #ffffff55;pointer-events:auto}
+#nub{position:absolute;width:48px;height:48px;left:34px;top:34px;border-radius:50%;background:#ffffff88}
+.ctrl{position:absolute;right:18px;bottom:26px;width:76px;height:76px;border-radius:50%;pointer-events:auto;background:#b84b3c;color:white;border:2px solid #ffffff88}
+#reload{right:102px;bottom:42px;width:62px;height:62px;background:#526979;font-size:12px}
+#status{min-height:20px;color:#f0c66b}
+#end{display:none;position:absolute;inset:0;background:#101820d9;z-index:4;align-items:center;justify-content:center;text-align:center;padding:24px}
+@media(min-width:800px){#stick{width:140px;height:140px}#nub{left:44px;top:44px}}
+</style>
+</head>
+<body>
+<div id="screen">
+<canvas id="game"></canvas>
+<div id="hud" style="display:none"><div class="pill" id="teamHud">СИНИЕ</div><div class="pill" id="scoreHud">Счёт 0 : 0</div><div class="pill" id="hpHud">HP 100 · AK-47</div></div>
+<div id="controls" style="display:none">
+ <div id="stick"><div id="nub"></div></div>
+ <button class="ctrl" id="fire">ОГОНЬ</button>
+ <button class="ctrl" id="reload">RELOAD</button>
+</div>
+<div id="end"><div class="card"><h2 id="endTitle">Раунд окончен</h2><p id="endText"></p><button id="again">Ещё раунд</button><button class="alt" id="menuAgain">В меню</button></div></div>
+<div class="panel" id="menu"><div class="card">
+<h1>CS 2D MOBILE</h1><p>Тактический шутер с видом сверху. Прототип для телефона.</p>
+<input id="nick" maxlength="16" placeholder="Твой игровой ник" value="Игрок">
+<button id="bots">ИГРАТЬ ПРОТИВ БОТОВ</button>
+<div class="row"><button class="alt" id="create">Создать онлайн-комнату</button><button class="alt" id="join">Войти по коду</button></div>
+<input id="roomCode" maxlength="8" placeholder="Код комнаты">
+<div id="status">Выбери режим. Управление: левый джойстик, справа огонь.</div>
+<p class="small">Онлайн-режим — тестовый. Нужен интернет и открытая комната.</p>
+</div></div>
+</div>
+<script>
+const SUPA='https://bsdmouewfjnjfvsfmskx.supabase.co';
+const KEY='sb_publishable_qGRGFfXL9Ai9fp_8Ypkdaw_uG4b0l0d';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=900,H=600,scale=1,mode='bots',room=null,myId=null,enemyId=null,enemy=null,poll=null,lastNet=0;
+let me, bots=[], bullets=[], walls=[], score=[0,0],roundOver=false,fireHeld=false,reloading=false,lastShot=0,joy={x:0,y:0},joyOn=false;
+const rand=(a,b)=>a+Math.random()*(b-a);
+function resize(){const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*d;canvas.height=H*d;ctx.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',resize);resize();
+function api(path,method='GET',body){return fetch(SUPA+'/rest/v1/'+path,{method,headers:{apikey:KEY,'Content-Type':'application/json','Prefer':'return=representation'},body:body?JSON.stringify(body):undefined}).then(async r=>{let t=await r.text(),j;try{j=t?JSON.parse(t):null}catch{j=t}if(!r.ok)throw Error(j?.message||j?.details||t);return j})}
+function code(){let s='';let c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';for(let i=0;i<8;i++)s+=c[Math.floor(Math.random()*c.length)];return s}
+function makeMap(){walls=[{x:W*.35,y:H*.18,w:W*.3,h:24},{x:W*.35,y:H*.78,w:W*.3,h:24},{x:W*.18,y:H*.38,w:24,h:H*.24},{x:W*.78,y:H*.38,w:24,h:H*.24},{x:W*.47,y:H*.40,w:W*.06,h:H*.20}];}
+function startGame(kind){mode=kind;roundOver=false;bullets=[];score=[0,0];me={x:W*.22,y:H*.5,a:0,hp:100,ammo:30,max:30,name:$('nick').value.trim()||'Игрок',team:0};enemy={x:W*.78,y:H*.5,a:Math.PI,hp:100,ammo:30,name:mode==='bots'?'Бот':'Соперник',team:1};bots=mode==='bots'?Array.from({length:3},(_,i)=>({x:W*(.65+rand(-.08,.08)),y:H*(.25+i*.23),hp:100,a:Math.PI,team:1,ammo:30,bot:true})):[];makeMap();$('menu').style.display='none';$('hud').style.display='flex';$('controls').style.display='block';$('teamHud').textContent=mode==='bots'?'СПЕЦНАЗ · ПРОТИВ БОТОВ':'ОНЛАЙН · СИНИЕ';$('end').style.display='none';loop()}
+function circleRect(x,y,r,b){let cx=Math.max(b.x,Math.min(x,b.x+b.w)),cy=Math.max(b.y,Math.min(y,b.y+b.h));return (x-cx)**2+(y-cy)**2<r*r}
+function blocked(x,y){return x<18||y<18||x>W-18||y>H-18||walls.some(b=>circleRect(x,y,15,b))}
+function move(p,dx,dy){let nx=p.x+dx,ny=p.y+dy;if(!blocked(nx,p.y))p.x=nx;if(!blocked(p.x,ny))p.y=ny}
+function shoot(p,target){let now=Date.now();if(now-lastShot<190||p.ammo<=0||p.hp<=0)return;lastShot=now;p.ammo--;let a=p.a;bullets.push({x:p.x+Math.cos(a)*20,y:p.y+Math.sin(a)*20,vx:Math.cos(a)*8,vy:Math.sin(a)*8,team:p.team,life:65,owner:p});}
+function hitCheck(b){let targets=mode==='bots'?bots:[enemy];if(mode==='online'&&enemy){targets=[enemy]}for(let t of targets){if(t&&t.hp>0&&t.team!==b.team&&Math.hypot(t.x-b.x,t.y-b.y)<19){t.hp=Math.max(0,t.hp-34);if(mode==='online'&&enemyId){api('cs_players?id=eq.'+enemyId,'PATCH',{hp:t.hp}).catch(e=>console.warn(e))}if(t.hp<=0){score[b.team]++;if(mode==='online')sendState(true)}return true}}return false}
+function drawPlayer(p,color){ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.fillStyle='#111';ctx.fillRect(-3,-5,25,10);ctx.fillStyle=color;ctx.beginPath();ctx.arc(0,0,14,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#e8edf0';ctx.lineWidth=2;ctx.stroke();ctx.restore();ctx.fillStyle='#101820';ctx.fillRect(p.x-17,p.y-25,34,4);ctx.fillStyle='#66d18a';ctx.fillRect(p.x-17,p.y-25,34*Math.max(0,p.hp)/100,4)}
+function draw(){ctx.clearRect(0,0,W,H);ctx.fillStyle='#65745d';ctx.fillRect(0,0,W,H);
+ctx.strokeStyle='#ffffff0b';for(let x=0;x<W;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=0;y<H;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ctx.fillStyle='#9b927b';walls.forEach(b=>{ctx.fillRect(b.x,b.y,b.w,b.h);ctx.strokeStyle='#d2c8a9';ctx.strokeRect(b.x,b.y,b.w,b.h)});
+ctx.fillStyle='#d4b66e';ctx.fillRect(W*.06,H*.08,75,30);ctx.fillRect(W*.86,H*.85,75,30);
+drawPlayer(me,'#4c9de0');if(mode==='bots')bots.forEach(b=>{if(b.hp>0)drawPlayer(b,'#c45b4e')});else if(enemy&&enemy.hp>0)drawPlayer(enemy,'#c45b4e');
+bullets.forEach(b=>{ctx.fillStyle='#ffe18a';ctx.beginPath();ctx.arc(b.x,b.y,3,0,7);ctx.fill()});
+$('hpHud').textContent='HP '+Math.max(0,me.hp)+' · AK-47 · '+me.ammo+'/30';$('scoreHud').textContent='Счёт '+score[0]+' : '+score[1]}
+function update(){if(roundOver)return;let dx=joy.x,dy=joy.y;move(me,dx*3.1,dy*3.1);if(mode==='bots'){for(let b of bots){if(b.hp<=0)continue;let a=Math.atan2(me.y-b.y,me.x-b.x);b.a=a;let d=Math.hypot(me.x-b.x,me.y-b.y);if(d>145)move(b,Math.cos(a)*1.15,Math.sin(a)*1.15);if(d<390&&Math.random()<.035){bullets.push({x:b.x+Math.cos(a)*18,y:b.y+Math.sin(a)*18,vx:Math.cos(a)*5,vy:Math.sin(a)*5,team:1,life:70,owner:b})}}}
+for(let b of bullets){b.x+=b.vx;b.y+=b.vy;b.life--;if(b.team!==me.team&&Math.hypot(me.x-b.x,me.y-b.y)<18){me.hp-=12;b.life=0}if(b.team===me.team)hitCheck(b);if(walls.some(w=>circleRect(b.x,b.y,3,w)))b.life=0}
+bullets=bullets.filter(b=>b.life>0&&b.x>0&&b.y>0&&b.x<W&&b.y<H);
+if(me.hp<=0||((mode==='bots')&&bots.every(b=>b.hp<=0))){finish(me.hp>0?'ПОБЕДА!':'ТЫ ПРОИГРАЛ',me.hp>0?'Все противники устранены.':'Тебя выбили. Попробуй ещё раз.')}
+}
+function loop(){if($('menu').style.display!=='none'||roundOver)return;update();draw();requestAnimationFrame(loop)}
+function finish(title,txt){roundOver=true;$('endTitle').textContent=title;$('endText').textContent=txt;$('end').style.display='flex'}
+$('bots').onclick=()=>startGame('bots');
+$('again').onclick=()=>{if(mode==='online'){startOnlineRound()}else startGame('bots')};
+$('menuAgain').onclick=()=>{if(poll)clearInterval(poll);$('end').style.display='none';$('hud').style.display='none';$('controls').style.display='none';$('menu').style.display='flex';mode='bots'};
+$('fire').addEventListener('pointerdown',e=>{e.preventDefault();fireHeld=true;shoot(me)});['pointerup','pointercancel','pointerleave'].forEach(ev=>$('fire').addEventListener(ev,()=>fireHeld=false));
+$('reload').onclick=()=>{if(!reloading){reloading=true;setTimeout(()=>{me.ammo=30;reloading=false},1100)}};
+let stick=$('stick'),nub=$('nub');function stickMove(e){let r=stick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,m=Math.hypot(dx,dy),max=43;if(m>max){dx=dx/m*max;dy=dy/m*max}joy={x:dx/max,y:dy/max};nub.style.transform=`translate(${dx}px,${dy}px)`;if(Math.hypot(joy.x,joy.y)>.15)me.a=Math.atan2(joy.y,joy.x)}
+stick.addEventListener('pointerdown',e=>{joyOn=true;stick.setPointerCapture(e.pointerId);stickMove(e)});stick.addEventListener('pointermove',e=>{if(joyOn)stickMove(e)});['pointerup','pointercancel'].forEach(ev=>stick.addEventListener(ev,()=>{joyOn=false;joy={x:0,y:0};nub.style.transform='translate(0,0)'}));
+canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&me){me.a=Math.atan2(e.clientY-me.y,e.clientX-me.x);shoot(me)}});
+async function sendState(){if(mode!=='online'||!room||!myId)return;try{await api('cs_players?id=eq.'+myId,'PATCH',{x:me.x,y:me.y,angle:me.a,hp:me.hp,ammo:me.ammo,score:score[0],updated_at:new Date().toISOString()})}catch(e){console.warn(e)}}
+async function syncOnline(){if(mode!=='online'||!room||!myId)return;try{let mine=await api('cs_players?id=eq.'+myId+'&select=hp,ammo');if(mine.length){me.hp=Number(mine[0].hp);me.ammo=Number(mine[0].ammo)}let rows=await api('cs_players?room_id=eq.'+room.id+'&id=neq.'+myId+'&select=*');if(rows.length){let r=rows[0];enemyId=r.id;enemy={x:Number(r.x),y:Number(r.y),a:Number(r.angle),hp:Number(r.hp),ammo:Number(r.ammo),name:r.nickname,team:1};}await sendState()}catch(e){$('status').textContent='Синхронизация: '+e.message}}
+async function setupOnline(kind){try{let nick=$('nick').value.trim()||'Игрок';if(kind==='create'){let c=code(),r=await api('cs_rooms?select=*','POST',{code:c,host_name:nick});room=r[0];}else{let c=$('roomCode').value.trim().toUpperCase();let rs=await api('cs_rooms?code=eq.'+encodeURIComponent(c)+'&select=*');if(!rs.length)throw Error('Комната не найдена');room=rs[0]}
+let ps=await api('cs_players?select=id','POST',{room_id:room.id,nickname:nick,x:kind==='create'?W*.22:W*.78,y:H*.5,angle:kind==='create'?0:Math.PI,hp:100,ammo:30,score:0});myId=ps[0].id;
+$('status').textContent='Код комнаты: '+room.code+' — отправь его другу. Запускаем матч...';
+mode='online';enemy={x:W*.78,y:H*.5,a:Math.PI,hp:100,ammo:30,name:'Соперник',team:1};startGame('online');if(poll)clearInterval(poll);poll=setInterval(syncOnline,350);
+}catch(e){$('status').textContent='Не удалось подключиться: '+e.message}}
+$('create').onclick=()=>setupOnline('create');$('join').onclick=()=>setupOnline('join');
+async function startOnlineRound(){me.hp=100;me.ammo=30;me.x=myId?W*.22:W*.22;bullets=[];roundOver=false;$('end').style.display='none';loop()}
+</script>
+</body></html>
